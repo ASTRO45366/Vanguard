@@ -1,0 +1,15 @@
+# Private - never commit
+vanguard_rules.py
+.env
+*.env
+!.env.example
+!deploy/vanguard.env.example
+
+# Build output
+__pycache__/
+*.pyc
+.venv/
+build/
+dist/
+release/
+*.spec

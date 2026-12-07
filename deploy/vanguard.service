@@ -1,0 +1,34 @@
+[Unit]
+Description=Vanguard tournament monitor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vanguard
+Group=vanguard
+WorkingDirectory=/opt/vanguard
+EnvironmentFile=/etc/vanguard.env
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/vanguard/.venv/bin/gunicorn --config /opt/vanguard/gunicorn.conf.py server:app
+Restart=on-failure
+RestartSec=5
+# Sized for the Always Free 1 OCPU / 2 GB VM. A full load (3 lobbies x 24 players) measured
+# about 150 MB, so these limits never touch normal use; they only stop a fault from starving
+# cloudflared and SSH. Hitting MemoryMax restarts the service (open lobbies are lost).
+MemoryHigh=384M
+MemoryMax=512M
+TimeoutStopSec=40
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
