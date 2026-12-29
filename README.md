@@ -1,85 +1,66 @@
 # Vanguard
 
-A free anti-cheat for **My Hero Ultra Rumble** tournaments. Skins and cosmetic mods are fine; cheats get caught.
+Vanguard helps organizers run **My Hero Ultra Rumble** tournaments with cosmetic mods. Players run a Windows scanner and the host follows their status on a live dashboard. This is a community project independent of Bandai Namco and Endeavor HQ.
 
-Vanguard is a community project. It is not made by, or affiliated with, Bandai Namco or Endeavor HQ.
+[Download for Windows](https://mhurvanguard.online/download) · [Host a lobby](https://mhurvanguard.online/#host) · [Release notes and checksums](https://github.com/ASTRO45366/Vanguard/releases) · [Contribute](CONTRIBUTING.md)
 
-## Download
+## What's new in 2.0.1
 
-Get `MHUR_Scanner.exe` from the [Releases](../../releases) page or from [mhurvanguard.online](https://mhurvanguard.online).
-Each release lists the file's SHA-256, so you can check you have the real file:
+The scanner follows the character mesh's primary physics link. This helps distinguish separate cloth simulation from changes to the character's collision geometry. It also checks a shared collision asset against each affected character and flags unresolved costume links for review. A change in summed collision volume alone cannot establish a gameplay advantage.
 
-```
-certutil -hashfile MHUR_Scanner.exe SHA256
-```
+A host should investigate a **Review** result before deciding what to do. A clean report covers the checks that ran and cannot guarantee fair play.
 
-If Windows shows a blue warning, click **More info → Run anyway**. It appears because the app is new and not yet known to Microsoft.
+## Verify the Windows download
 
-## How it works
+The current website download can change as new versions ship. For **2.0.1**, the unsigned Windows executable is `MHUR_Scanner.exe` (17,237,504 bytes). In PowerShell, open the download folder and run
 
-**Host:** open the website → **Host a lobby** → share the 6-character code → watch every player's status live.
-
-**Player:** open Vanguard → enter your name and the lobby code → press **Start Live Guard**.
-
-While Live Guard runs, Vanguard checks the mods in your game folder and the programs running next to the game, and reports a status to the host every few seconds. Reports are signed, so a recorded "clean" message can't be replayed or forged.
-
-To keep lobbies available for real tournaments, the server limits how many lobbies one internet connection can create, how many players one connection can bring into a lobby, and how often a connection can try to join. A lobby closes after 10 hours, or earlier when only one internet connection has players in it for a while. The host dashboard warns before either happens.
-
-Two checks also work without a lobby:
-
-- **Scan my mods** checks every mod in your game folder. Besides the file list, it reads the assets inside skins: a skin that carries bigger hit bodies, borrows another character's hit bodies or re-links skills is reported even though it looks cosmetic.
-- **Deep PC scan** looks for cheat files across your PC: deleted ones, ones renamed to hide what they are, ones inside .zip files, loaders in the game folder, older copies in Windows restore points, and records Windows keeps of cheat tools that ran. Run Vanguard as administrator for the full scan.
-
-## What is in this repository
-
-Everything except the detection rules.
-
-The rules (what Vanguard looks for, and what it deliberately skips) live in a private file, `vanguard_rules.py`. Publishing it would tell cheaters exactly what to avoid. This repository has `vanguard_rules_example.py` instead: the same settings with harmless placeholder values, so the code runs and the tests pass.
-
-Official releases are built from this code plus the private rules file. A build made from this repository alone detects nothing real, and the host's dashboard shows its players as **Unverified (developer build)**.
-
-## What Vanguard reads and sends
-
-- It reads: the files in your game's mod folder, the list of running programs and loaded drivers, and window titles. A Deep PC scan also reads file names on your drives, the files in your download folders and the game folder, Windows' records of programs that ran and files that were opened, installed drivers, and Windows restore points. It only reports what matches its rules, and **Deep PC scan results stay on your PC**.
-- It sends to the tournament server: your player name, the lobby code, the scan result and any warnings, a fingerprint of your mod list and game files, and a fingerprint of the scanner itself.
-- It does not send your files, passwords or account details, and it does not change anything on your PC.
-
-## Building from source
-
-Requires Windows and Python 3.12+.
-
-```
-python -m pip install -r requirements-client.txt
-python build_client.py
+```powershell
+Get-FileHash .\MHUR_Scanner.exe -Algorithm SHA256
 ```
 
-`build_client.py` needs `vanguard_rules.py` and a `VANGUARD_BUILD_SECRET` in `.env` (see `.env.example`). Without the private rules it stops, because a build with placeholder rules would detect nothing. `python build_client.py --new-secret` makes a new release secret first. The secret is never stored in the exe as plain text, and each official release can use a new one: the server accepts the previous release for a few days, then only the new one.
+Compare the result with the checksum for the version you downloaded. The SHA-256 for 2.0.1 is
 
-To run the scanner from source with the placeholder rules: `python MHUR_Scanner.py`.
-
-## Running the server
-
+```text
+a839bb3b7e828ad35d71ceefc7b7fc7636e2f2ee2e84cf5306560f24612119de
 ```
+
+If the hash differs or Windows reports a security concern, stop and verify the source before running the file. A matching checksum confirms the file matches this release. It does not establish that the program is safe.
+
+## Run a tournament
+
+1. The host opens [Vanguard](https://mhurvanguard.online/#host), creates a lobby and shares the six-character join code. Keep the dashboard link private. Anyone with that link can manage the lobby.
+2. Players launch the official scanner, enter their tag and code, and choose **Start Live Guard**. Keep it running for the match.
+3. The host opens a player's name to review their file list, warnings and connection history. The default lobby limit is 24 connected players. Disconnected players remain visible for review.
+4. Keep the dashboard open. By default a lobby expires after five minutes without a host check-in or twenty minutes without player activity in an empty lobby. Additional lifetime and abuse limits apply.
+
+## What the scanner checks and shares
+
+- **Scan my mods** checks packages in the game folder. The scanner can inspect internal paths and supported Unreal assets, including collision geometry and character links.
+- **Live Guard** monitors the mod folder, processes, loaded modules and drivers, and window titles. It can temporarily lock mod files during a match. It sends the lobby code, player tag, device identifier, scanner version, status, warnings, mod report and file fingerprints to the tournament service. The host can see filenames, results and part of the game folder path, which may contain a Windows username. The service processes network addresses for connection and abuse limits.
+- **Deep PC scan** is optional. It can examine files and archives, deleted file records, Windows activity records, drivers and restore points. Full coverage requires administrator access. Its report stays on the PC unless you share it yourself.
+
+## For developers
+
+The public tree contains the Windows client, Flask server, dashboard, asset readers, example rules, build and deployment tools, and tests. The official build uses a separate production rules file and release credentials. **The public checkout alone cannot reproduce the official EXE or provide tournament verification.**
+
+Use Python 3.12 or later. From a clean checkout in a virtual environment, run
+
+```sh
 python -m pip install -r requirements.txt
-python server.py
-```
-
-Settings come from environment variables (see `.env.example` and `deploy/vanguard.env.example`). `deploy/` has the setup for a small Linux VM behind a Cloudflare Tunnel.
-
-## Tests
-
-```
 python -m unittest discover -s tests
 ```
 
-Tests that check the real rules are kept private along with the rules.
+On Windows, preview the client with example rules using
 
-## Problems and false positives
+```powershell
+python -m pip install -r requirements-client.txt
+python MHUR_Scanner.py
+```
 
-If Vanguard flags a mod or program that isn't a cheat, DM `astro_realll_94563` on Discord with the file name, so the rules can be fixed.
+The example rules support local development. Use the test suite for simulated lobbies. The client defaults to the public service. Point both API URLs at your own test server before trying Live Guard with development settings.
 
-To report a way around Vanguard, see [SECURITY.md](SECURITY.md). Please don't post bypasses publicly.
+For a local server, set a private random `VANGUARD_BUILD_SECRET` of at least 32 bytes in the environment. Keep `CF_TOKEN` unset for local testing. On Windows, run `python server.py` and open `http://127.0.0.1:5000`. Linux hosting examples are in [deploy/](deploy/).
 
-## Disclaimer
+The Windows packager requires a complete rules module and a release secret. It stops if only example rules are present. Maintainers can run `python build_client.py` in a private build environment. Keep operational settings, player reports and production rules out of pull requests.
 
-Vanguard is **not believed to be a virus**, but there are always risks involved with running any `.exe` file, so use it at your own risk.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the development workflow and [SECURITY.md](SECURITY.md) for private reporting.

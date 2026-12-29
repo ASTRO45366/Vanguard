@@ -120,10 +120,10 @@ class SkinAuditTests(unittest.TestCase):
             arms = normal_bodies() + [("root", [(5, 20, (0, 0, 0))])]
             res = self.assertVerdict(skin(arms), "CLEAN")                       # a note, not a problem
             self.assertEqual(res["notes"][0][0], "Hitbox Shape Changed")
-            self.assertIn("Not bigger in total", res["notes"][0][1])
+            self.assertIn("No clear enlargement", res["notes"][0][1])
             # many small extra bodies that add up to more than the original
             many = normal_bodies() + [(f"extra{i}", [(12, 20, (0, 0, 0))]) for i in range(12)]
-            self.assertVerdict(skin(many), "VIOLATION", "Hitbox Modification")
+            self.assertVerdict(skin(many), "REVIEW", "Possible Hitbox Change")
             # somewhat fewer or smaller bodies than the original: fine
             self.assertVerdict(skin(normal_bodies()[:2]), "CLEAN")
             self.assertVerdict(skin(normal_bodies(0.8)), "CLEAN")
@@ -131,6 +131,64 @@ class SkinAuditTests(unittest.TestCase):
             self.assertVerdict(skin(normal_bodies(0.5)), "REVIEW", "Hitbox Smaller")
             self.assertVerdict(skin([("skull", [(5, 5, (0, 0, 5))])]), "REVIEW", "Hitbox Smaller")
             self.assertVerdict(skin([]), "REVIEW", "Hitbox Smaller")            # no hit bodies at all
+
+    def test_primary_link_distinguishes_cloth_from_character_collision(self):
+        aux = "/Game/TestChars/C07/Body/Sim"
+        files = ue.package_files("TestChars/C07/Body", "Sim",
+                                 ue.physics_asset("Sim", [("spine", [(180, 90, (0, 0, 0))])]))
+        ref = {HITS.lower(): {"spine": [("c", 0, 0, 0, 20.0, 30.0, 0)]}}
+        with patch.dict(tv.scanner_ns, {"HITBOX_REFERENCE": ref}):
+            for prof in (scanner.PROFILE_MODS, scanner.PROFILE_DEEP):
+                for version in (3, 11):
+                    options = dict(prof=prof, version=version, compress=True)
+                    result = self.assertVerdict(skin(extra=files), "CLEAN", **options)
+                    self.assertFalse(result.get("notes"))
+                    self.assertVerdict(skin(physics_path=aux, extra=files), "VIOLATION",
+                                       "Hitbox Modification", **options)
+            self.assertVerdict(files, "REVIEW", "Possible Hitbox Change")
+            self.assertVerdict(skin(normal_bodies(4), mesh=False), "VIOLATION", "Hitbox Modification")
+            self.assertVerdict(skin(normal_bodies(4), physics_path=aux, extra=files), "VIOLATION")
+
+    def test_shared_collision_checks_every_character(self):
+        other = "/Game/TestChars/C09/Body/C09_Hits"
+        large = [("spine", [(35, 60, (0, 0, 0))])]
+        files = ue.package_files("TestChars/C09/Body", "C09_Hits", ue.physics_asset("C09_Hits", large))
+        files.update(ue.package_files("TestChars/C09/Body", "C09_Model",
+                                      ue.skeletal_mesh("C09_Model", other, 200, BONES)))
+        refs = {HITS.lower(): {"spine": [("c", 0, 0, 0, 20, 30, 0)]},
+                other.lower(): {"spine": [("c", 0, 0, 0, 35, 60, 0)]}}
+        with patch.dict(tv.scanner_ns, {"HITBOX_REFERENCE": refs}):
+            self.assertVerdict(files, "CLEAN")
+            self.assertVerdict(skin(physics_path=other, extra=files), "VIOLATION", "Hitbox Modification")
+
+    def test_unresolved_costume_link_is_review_only(self):
+        ref = {HITS.lower(): {"spine": [("c", 0, 0, 0, 20, 30, 0)]}}
+        missing = "/Game/TestChars/C07/Body/C07_Model_PhysicsAsset"
+        with patch.dict(tv.scanner_ns, {"HITBOX_REFERENCE": ref}):
+            self.assertVerdict(skin(), "CLEAN")
+            self.assertVerdict(skin(physics_path=missing), "REVIEW", "Unverified Physics Link")
+            ref[missing.lower()] = ref[HITS.lower()]
+            self.assertVerdict(skin(physics_path=missing), "CLEAN")
+
+    def test_more_small_bodies_are_a_note_unless_individual_evidence_exists(self):
+        ref = {HITS.lower(): {"spine": [("c", 0, 0, 0, 20, 30, 0)], "skull": [("c", 0, 0, 0, 10, 10, 0)]}}
+        rig = [("hand", [(10, 10, (0, 0, 0))]), ("spine", [(10, 10, (0, 0, 0))]),
+               ("skull", [(10, 10, (0, 0, 0))])]
+        with patch.dict(tv.scanner_ns, {"HITBOX_REFERENCE": ref, "HITBOX_SHRINK": 0.8}):
+            result = self.assertVerdict(skin(rig), "CLEAN")
+            self.assertEqual(result["notes"][0][0], "Hitbox Smaller")
+            self.assertVerdict(skin(rig + [("neck", [(60, 60, (0, 0, 0))])]), "VIOLATION")
+            self.assertVerdict(skin([rig[0], rig[2], ("spine", [(10, 10, (0, 80, 0))])]), "REVIEW",
+                               "Possible Hitbox Change")
+            self.assertVerdict(skin([]), "REVIEW", "Hitbox Smaller")
+            self.assertVerdict(skin(normal_bodies(0.01)), "REVIEW", "Hitbox Smaller")
+            self.assertVerdict(skin(rig + [("strap", [(1, 120, (0, 0, 0))])]), "CLEAN")
+
+    def test_overlapping_shapes_do_not_prove_a_larger_body(self):
+        ref = {HITS.lower(): {"spine": [("c", 0, 0, 0, 20, 30, 0)]}}
+        with patch.dict(tv.scanner_ns, {"HITBOX_REFERENCE": ref}):
+            parts = [("spine", [(20, 30, (0, 0, 0)), (10, 60, (0, 0, 0))])]
+            self.assertVerdict(skin(parts), "REVIEW", "Possible Hitbox Change")
 
     def test_model_borrowing_another_characters_hit_bodies(self):
         other = "/Game/TestChars/C09/Body/C09_Hits"

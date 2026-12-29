@@ -2,8 +2,25 @@
 vanguard_rules.py
 .env
 *.env
+secret.next
+secret.grace
+*.env.*
 !.env.example
 !deploy/vanguard.env.example
+.env.local
+*.pem
+*.key
+*.pfx
+*.p12
+*.exe
+*.pak
+*.log
+*.build.json
+backup-*/
+local-only/
+tools/vanguard_known_hosts
+tools/release_to_oracle.py
+tools/set_download.py
 
 # Build output
 __pycache__/

@@ -9,16 +9,13 @@ if errorlevel 1 (
   goto :end
 )
 
-if not exist ".env" (
-  if exist "..\..\anticheat 9,5\.env" (
-    copy /y "..\..\anticheat 9,5\.env" ".env" >nul
-    echo [+] Copied your release secret from the "anticheat 9,5" folder.
-  ) else (
-    python -c "import secrets; open('.env','w').write('VANGUARD_BUILD_SECRET=' + secrets.token_urlsafe(48) + '\n')"
-    echo [!] No .env was found, so a NEW release secret was created in .env.
-    echo     Your server must use the same secret: run the server from this folder,
-    echo     or copy this .env next to the server.py you use.
-  )
+if not exist "vanguard_rules.py" (
+  echo This checkout contains example rules. See README.md for development and tests.
+  goto :end
+)
+if not exist ".env" if not defined VANGUARD_BUILD_SECRET (
+  echo Set a private VANGUARD_BUILD_SECRET for your own release environment first.
+  goto :end
 )
 
 echo [*] Installing / updating the build tools (Nuitka, etc.)...

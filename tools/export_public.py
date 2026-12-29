@@ -36,14 +36,31 @@ PUBLIC_FILES = [
 ]
 PUBLIC_TEST_DIR = "tests"
 RENAMED = {"README.public.md": "README.md", "SECURITY.public.md": "SECURITY.md"}
-NEVER = {"vanguard_rules.py", ".env"}            # double safety: refused even if added to a list above
+NEVER = {"vanguard_rules.py", ".env", "secret.next", "vanguard_known_hosts", "release_to_oracle.py", "set_download.py"}            # double safety: refused even if added to a list above
 
 PUBLIC_GITIGNORE = """# Private - never commit
 vanguard_rules.py
 .env
 *.env
+secret.next
+secret.grace
+*.env.*
 !.env.example
 !deploy/vanguard.env.example
+.env.local
+*.pem
+*.key
+*.pfx
+*.p12
+*.exe
+*.pak
+*.log
+*.build.json
+backup-*/
+local-only/
+tools/vanguard_known_hosts
+tools/release_to_oracle.py
+tools/set_download.py
 
 # Build output
 __pycache__/
@@ -154,6 +171,11 @@ def copy_public(out):
             raise SystemExit(f"Missing {src_name}")
         shutil.copy2(src, out / dst_name)
         copied.append(out / dst_name)
+    for name in ("LICENSE", "CONTRIBUTING.md"):
+        src = ROOT / name
+        if src.is_file():
+            shutil.copy2(src, out / name)
+            copied.append(out / name)
     removed = 0
     (out / PUBLIC_TEST_DIR).mkdir(exist_ok=True)
     for src in sorted((ROOT / PUBLIC_TEST_DIR).glob("*.py")):
@@ -184,7 +206,7 @@ def leak_check(files):
             m = patterns[v].search(text)
             if m:
                 line = text[:m.start()].count("\n") + 1
-                hits.append(f"{f.name}:{line}: contains {what}: {v!r}")
+                hits.append(f"{f.name}:{line}: contains {what} (value withheld)")
     return hits, len(secrets_)
 
 

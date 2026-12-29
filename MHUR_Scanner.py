@@ -57,7 +57,7 @@ import psutil
 SERVER_URL = "https://mhurvanguard.online/api/ping"
 SESSION_URL = "https://mhurvanguard.online/api/session"
 DISCORD_TAG = "astro_realll_94563"
-CLIENT_VERSION = "2.0"
+CLIENT_VERSION = "2.0.1"
 
 # Shared secret between client build and server (server: env VANGUARD_BUILD_SECRET).
 # The release value is added at build time by build_client.py and is never committed.
@@ -1266,10 +1266,9 @@ def _bone_totals(shapes):
 def compare_to_reference(name, bodies, ref, height):
     """Hit bodies vs the original's -> [(level, category, detail)].
 
-    Bigger than the original (a body on the same bone, the total, or an added body larger than any
-    original one) is a violation. Added bodies that aren't bigger still change where a character can
-    be hit (the originals are a few large bodies, so extra ones on arms or the head reach places the
-    original doesn't): host review. The same set, or a smaller one, is clean."""
+    Compare individual bodies. Sums count overlapping shapes repeatedly, and a
+    differently segmented rig can have less volume but cover more of a limb.
+    A sum alone cannot establish that the target is easier to hit."""
     out = []
     grow, min_growth = HITBOX_REF_TOLERANCE
     merged = {}
@@ -1279,6 +1278,8 @@ def compare_to_reference(name, bodies, ref, height):
     original = {bone: shapes for bone, shapes in ref.items() if shapes}
     totals = {bone: _bone_totals(shapes) for bone, shapes in original.items()}
     ref_total = sum(t[0] for t in totals.values())
+    smallest = min((t[0] for t in totals.values() if t[0] > 0), default=0.0)
+    largest = max((s["volume"] for shapes in original.values() for s in shapes), default=0.0)
     ref_thick = max((t[1] for t in totals.values()), default=0.0)
     ref_length = max((t[2] for t in totals.values()), default=0.0)
     violations, moved, added, total = [], [], [], 0.0
@@ -1287,14 +1288,18 @@ def compare_to_reference(name, bodies, ref, height):
         total += vol
         if bone not in original:
             added.append(bone)
-            if thick - ref_thick > min_growth / 2 or length - ref_length > min_growth:
+            if any(s["volume"] > largest * (1.0 + grow) and
+                   (s["thick"] - ref_thick > min_growth / 2 or s["length"] - ref_length > min_growth)
+                   for s in shapes):
                 violations.append(f"{name}: adds a hit body on bone '{bone}' that is bigger than any original one "
                                   f"(thickness {thick:.1f}, length {length:.1f}; biggest original {ref_thick:.1f} / {ref_length:.1f})")
             continue
-        rvol, rthick, rlength = totals[bone]
-        bigger = (thick - rthick > min_growth / 2) or (length - rlength > min_growth)
-        if bigger and vol > rvol * (1.0 + grow):
-            pct = (vol / rvol - 1.0) * 100 if rvol > 0 else 999
+        _, rthick, rlength = totals[bone]
+        rvol = max(s["volume"] for s in original[bone])
+        enlarged = max((s["volume"] for s in shapes if s["thick"] - rthick > min_growth / 2
+                        or s["length"] - rlength > min_growth), default=0.0)
+        if enlarged > rvol * (1.0 + grow):
+            pct = (enlarged / rvol - 1.0) * 100 if rvol > 0 else 999
             violations.append(f"{name}: hit body on bone '{bone}' is {pct:.0f}% bigger than the original "
                               f"(thickness {rthick:.1f} -> {thick:.1f}, length {rlength:.1f} -> {length:.1f})")
             continue
@@ -1302,22 +1307,23 @@ def compare_to_reference(name, bodies, ref, height):
                   default=0.0)
         if far > max(HITBOX_MOVED, rthick):
             moved.append(f"{name}: hit body on bone '{bone}' is moved {far:.0f} units away from where the original has it")
-    if not violations and ref_total > 0 and total > ref_total * (1.0 + grow):
-        violations.append(f"{name}: its hit bodies add up to {(total / ref_total - 1.0) * 100:.0f}% more than the "
-                          f"original's ({len(merged)} bodies instead of {len(original)})")
     out += [("VIOLATION", "Hitbox Modification", v) for v in violations[:2]]
-    if not violations and ref_total > 0 and total < ref_total * HITBOX_SHRINK:
-        # Smaller than the original by more than the limit: the character is harder to hit.
-        out.append(("REVIEW", "Hitbox Smaller",
-                    f"{name}: its hit bodies add up to only {total / ref_total:.0%} of the original's "
-                    f"({(1 - total / ref_total):.0%} smaller, {len(merged)} bodies instead of {len(original)}), "
-                    f"so the character is harder to hit"))
-        return out + [("REVIEW", "Possible Hitbox Change", m) for m in moved[:2]]
-    if not violations and added:
+    if not violations and ref_total > 0 and total > ref_total * (1.0 + grow):
+        out.append(("REVIEW", "Possible Hitbox Change",
+                    f"{name}: summed collision volume is {total / ref_total:.0%} of the original. "
+                    "Individual bodies do not show clear enlargement. Check for overlap."))
+    elif not violations and ref_total > 0 and total < ref_total * HITBOX_SHRINK:
+        # A re-rig with more small bodies can be cosmetic. Keep missing, empty
+        # or substantially reduced original layouts visible for manual review.
+        resegmented = len(merged) > len(original) and total >= smallest
+        out.append(("NOTE" if resegmented else "REVIEW", "Hitbox Smaller",
+                    f"{name}: summed collision volume is {total / ref_total:.0%} of the original "
+                    f"({len(merged)} bones instead of {len(original)}). Gameplay impact unverified."))
+    elif not violations and added:
         listed = ", ".join(sorted(added)[:5]) + (" ..." if len(added) > 5 else "")
         out.append(("NOTE", "Hitbox Shape Changed",
-                    f"{name}: swaps the {len(original)} original hit bodies for {len(merged)} smaller ones "
-                    f"(adds {listed}). Not bigger in total"))
+                    f"{name}: collision layout covers {len(merged)} bones instead of {len(original)} "
+                    f"(adds {listed}). No clear enlargement detected."))
     out += [("REVIEW", "Possible Hitbox Change", m) for m in moved[:2]]
     return out
 
@@ -1577,7 +1583,10 @@ def _audit_skin_content(f, size, footer, index):
                 if any(c == "PhysicsAsset" for c, _ in classes[pa]):
                     physics.append(pa)
         own, other = _character_of(pp), _character_of(pa)
-        if pa not in packages and own and other and own != other:
+        if pa in packages and own and not any(c == "PhysicsAsset" for c, _ in classes.get(pa, ())):
+            findings.append(("REVIEW", "Possible Hitbox Change",
+                             f"{nm(pp)}: cannot verify the linked collision asset ({nm(pa)})"))
+        elif pa not in packages and own and other and own != other:
             mine = reference_bodies(OFFICIAL_PHYSICS_FMT.format(own))
             theirs = reference_bodies(pa)
             if mine and theirs:
@@ -1588,31 +1597,65 @@ def _audit_skin_content(f, size, footer, index):
                 findings.append(("REVIEW", "Possible Hitbox Change",
                                  f"{nm(pp)} uses another character's hit bodies ({nm(pa)})"))
 
+        elif (pa not in packages and own and other == own and pa not in HITBOX_REFERENCE
+              and pa != OFFICIAL_PHYSICS_FMT.format(own)
+              and OFFICIAL_PHYSICS_FMT.format(own) in HITBOX_REFERENCE
+              and _short(pa) == _short(pp) + "_physicsasset"):
+            # A cooked skin can still point at an auto-generated, removed
+            # costume asset. Another pak or game update may supply that asset.
+            findings.append(("REVIEW", "Unverified Physics Link",
+                             f"{nm(pp)} references {nm(pa)}, absent from this package and the stock reference. "
+                             "Verify the original mesh link."))
+
+    # Follow the mesh's primary PhysicsAsset, never a 'cloth' filename.
+    # A stock override is active even when the game supplies the mesh.
+    linked_chars = {_character_of(pp) for pp, info in meshes.items() if info and info["physics"]}
+    unresolved_chars = {_character_of(pp) for pp, info in meshes.items() if not info or not info["physics"]}
+    linked_chars -= unresolved_chars
+    linked_chars.discard(None)
     for pa in dict.fromkeys(physics):
+        owner = _character_of(pa)
+        stock = pa in HITBOX_REFERENCE or (owner and pa == OFFICIAL_PHYSICS_FMT.format(owner))
+        players = [pp for pp in users.get(pa, ()) if _character_of(pp)]
+        if not players and not stock and owner in linked_chars:
+            continue  # secondary colliders, e.g. cloth, with a different primary link
+        if not players and not stock and not owner:
+            continue
         pkg = full(pa, HITBOX_MAX_ASSET_BYTES)
         if pkg is None:
+            if stock or players:
+                findings.append(("REVIEW", "Possible Hitbox Change",
+                                 f"{nm(pa)}: could not read character collision data"))
             continue
         bodies = physics_bodies(pkg)
-        mesh_pp = (users.get(pa) or [None])[0]
-        mesh = meshes.get(mesh_pp) if mesh_pp else None
-        height = _body_height(mesh)
-        char = _character_of(mesh_pp) or _character_of(pa)
-        ref = reference_bodies(pa)                      # this exact file's original first
-        if ref is None and char:
-            ref = reference_bodies(OFFICIAL_PHYSICS_FMT.format(char))
-        if ref is None and not char:
-            continue        # a menu backdrop, prop or map piece (e.g. a title-screen city): not a player hitbox
-        if not bodies and ref is None:
-            continue        # nothing to measure and nothing to compare with
         name = nm(pa)
-        if ref is not None:
-            findings += compare_to_reference(name, bodies, ref, height)
-        else:
-            found = judge_bodies(name, bodies, mesh, height)
-            findings += found
-            if not found and not meshes:
+        if not players and not stock:
+            if bodies:
                 findings.append(("REVIEW", "Possible Hitbox Change",
-                                 f"{name}: the pak changes a collision file without shipping a model for it"))
+                                 f"{name}: cannot verify which character mesh uses this collision asset"))
+            continue
+        # A single file may replace a stock asset AND be used by other
+        # characters. Compare each character to its own baseline once.
+        targets = {}
+        for pp in players:
+            targets.setdefault(_character_of(pp), pp)
+        if stock:
+            targets.setdefault(owner, None)
+        for char, mesh_pp in targets.items():
+            mesh = meshes.get(mesh_pp)
+            height = _body_height(mesh)
+            ref = reference_bodies(pa) if char == owner else None
+            if ref is None and char:
+                ref = reference_bodies(OFFICIAL_PHYSICS_FMT.format(char))
+            label = f"{nm(mesh_pp)} uses {name}" if mesh_pp and char != owner else name
+            if ref is not None:
+                findings += compare_to_reference(label, bodies, ref, height)
+            elif bodies:
+                found = judge_bodies(label, bodies, mesh, height)
+                findings += found
+                if not found and mesh_pp is None:
+                    findings.append(("REVIEW", "Possible Hitbox Change",
+                                     f"{name}: no original collision reference or model available"))
 
     for sk in skeletons:
         pkg = full(sk, HITBOX_MAX_ASSET_BYTES)

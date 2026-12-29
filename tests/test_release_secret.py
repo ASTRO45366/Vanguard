@@ -89,6 +89,8 @@ class PackerTests(unittest.TestCase):
         from pathlib import Path as _P
         cmds = build.nuitka_commands(_P("/root"), _P("/tmp/c.py"), "MHUR_Scanner")
         self.assertEqual(len(cmds), 2)
+        for cmd in cmds:
+            self.assertEqual(cmd[1:3], ["-m", "nuitka"])
         self.assertIn("--lto=yes", cmds[0])
         self.assertNotIn("--lto=yes", cmds[1])                     # fallback drops LTO, keeps the rest
         self.assertIn("--include-module=vanguard_rules", cmds[1])

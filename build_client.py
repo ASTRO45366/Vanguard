@@ -204,7 +204,7 @@ def nuitka_commands(root, client, name):
     icon = root / "shield.ico"
     if icon.is_file():
         base += [f"--windows-icon-from-ico={icon}", f"--include-data-files={icon}=shield.ico"]
-    return [base[:2] + ["--lto=yes"] + base[2:] + [str(client)], base + [str(client)]]
+    return [base + ["--lto=yes", str(client)], base + [str(client)]]
 
 
 def build_with_pyinstaller(root, tmp, client, name):
